@@ -2207,20 +2207,21 @@ namespace stream {
 
     namespace {
       void log_startup_timing(
-          session_t *session,
-          const char *event,
-          int64_t frame_index = -1,
-          bool is_idr = false,
-          std::size_t shard_count = 0) {
+        session_t *session,
+        const char *event,
+        int64_t frame_index = -1,
+        bool is_idr = false,
+        std::size_t shard_count = 0
+      ) {
         if (!session) {
           return;
         }
 
         const auto now = std::chrono::steady_clock::now();
         const auto elapsed_us =
-            std::chrono::duration_cast<std::chrono::microseconds>(now - session->startup_started).count();
+          std::chrono::duration_cast<std::chrono::microseconds>(now - session->startup_started).count();
         const auto mono_ns =
-            std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
+          std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
 
         BOOST_LOG(info) << "[startup-timing] event=" << event
                         << " session=" << session->launch_session_id
