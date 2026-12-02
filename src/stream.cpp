@@ -2206,12 +2206,22 @@ namespace stream {
     std::atomic_uint running_sessions;  ///< Running sessions.
 
     namespace {
-      void log_startup_timing(session_t *session, const char *event, int64_t frame_index = -1,
-                              bool is_idr = false, std::size_t shard_count = 0) {
-        if (!session) return;
+      void log_startup_timing(
+          session_t *session,
+          const char *event,
+          int64_t frame_index = -1,
+          bool is_idr = false,
+          std::size_t shard_count = 0) {
+        if (!session) {
+          return;
+        }
+
         const auto now = std::chrono::steady_clock::now();
-        const auto elapsed_us = std::chrono::duration_cast<std::chrono::microseconds>(now - session->startup_started).count();
-        const auto mono_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
+        const auto elapsed_us =
+            std::chrono::duration_cast<std::chrono::microseconds>(now - session->startup_started).count();
+        const auto mono_ns =
+            std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
+
         BOOST_LOG(info) << "[startup-timing] event=" << event
                         << " session=" << session->launch_session_id
                         << " elapsed_ms=" << (static_cast<double>(elapsed_us) / 1000.0)
@@ -2223,29 +2233,36 @@ namespace stream {
     }  // namespace
 
     void startup_mark_session_alloc(session_t *session) {
-      if (!session) return;
+      if (!session) {
+        return;
+      }
+
       session->startup_started = std::chrono::steady_clock::now();
       log_startup_timing(session, "session_alloc");
     }
 
     void startup_mark_capture_frame(session_t *session) {
-      if (session && !session->startup_capture_frame_logged.exchange(true))
+      if (session && !session->startup_capture_frame_logged.exchange(true)) {
         log_startup_timing(session, "first_capture_frame");
+      }
     }
 
     void startup_mark_encoder_ready(session_t *session) {
-      if (session && !session->startup_encoder_ready_logged.exchange(true))
+      if (session && !session->startup_encoder_ready_logged.exchange(true)) {
         log_startup_timing(session, "encoder_ready");
+      }
     }
 
     void startup_mark_idr_encoded(session_t *session, int64_t frame_index) {
-      if (session && !session->startup_idr_encoded_logged.exchange(true))
+      if (session && !session->startup_idr_encoded_logged.exchange(true)) {
         log_startup_timing(session, "first_idr_encoded", frame_index, true);
+      }
     }
 
     void startup_mark_first_video_send(session_t *session, int64_t frame_index, bool is_idr, std::size_t shard_count) {
-      if (session && !session->startup_first_video_send_logged.exchange(true))
+      if (session && !session->startup_first_video_send_logged.exchange(true)) {
         log_startup_timing(session, "first_video_send_attempt", frame_index, is_idr, shard_count);
+      }
     }
 
     /**
