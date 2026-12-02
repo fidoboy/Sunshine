@@ -5,6 +5,8 @@
 
 // standard includes
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cstring>
 #include <fstream>
 #include <future>
@@ -503,6 +505,12 @@ namespace stream {
    */
   struct session_t {
     config_t config;  ///< Stream or encoder configuration captured for the worker.
+
+    std::chrono::steady_clock::time_point startup_started;
+    std::atomic_bool startup_capture_frame_logged {false};
+    std::atomic_bool startup_encoder_ready_logged {false};
+    std::atomic_bool startup_idr_encoded_logged {false};
+    std::atomic_bool startup_first_video_send_logged {false};
 
     safe::mail_t mail;  ///< Mailbox used to distribute packets and lifecycle events.
 
@@ -1803,6 +1811,8 @@ namespace stream {
               batch_info.block_count = current_batch_size;
 
               frame_send_batch_latency_logger.first_point_now();
+              // Record the first outbound video-send attempt for this session.
+              ::stream::session::startup_mark_first_video_send(session, packet->frame_index(), packet->is_idr(), shards.size());
               // Use a batched send if it's supported on this platform
               if (!platf::send_batch(batch_info)) {
                 // Batched send is not available, so send each packet individually
@@ -2195,6 +2205,49 @@ namespace stream {
   namespace session {
     std::atomic_uint running_sessions;  ///< Running sessions.
 
+    namespace {
+      void log_startup_timing(session_t *session, const char *event, int64_t frame_index = -1,
+                              bool is_idr = false, std::size_t shard_count = 0) {
+        if (!session) return;
+        const auto now = std::chrono::steady_clock::now();
+        const auto elapsed_us = std::chrono::duration_cast<std::chrono::microseconds>(now - session->startup_started).count();
+        const auto mono_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
+        BOOST_LOG(info) << "[startup-timing] event=" << event
+                        << " session=" << session->launch_session_id
+                        << " elapsed_ms=" << (static_cast<double>(elapsed_us) / 1000.0)
+                        << " mono_ns=" << mono_ns
+                        << " frame_index=" << frame_index
+                        << " is_idr=" << (is_idr ? 1 : 0)
+                        << " shards=" << shard_count;
+      }
+    }  // namespace
+
+    void startup_mark_session_alloc(session_t *session) {
+      if (!session) return;
+      session->startup_started = std::chrono::steady_clock::now();
+      log_startup_timing(session, "session_alloc");
+    }
+
+    void startup_mark_capture_frame(session_t *session) {
+      if (session && !session->startup_capture_frame_logged.exchange(true))
+        log_startup_timing(session, "first_capture_frame");
+    }
+
+    void startup_mark_encoder_ready(session_t *session) {
+      if (session && !session->startup_encoder_ready_logged.exchange(true))
+        log_startup_timing(session, "encoder_ready");
+    }
+
+    void startup_mark_idr_encoded(session_t *session, int64_t frame_index) {
+      if (session && !session->startup_idr_encoded_logged.exchange(true))
+        log_startup_timing(session, "first_idr_encoded", frame_index, true);
+    }
+
+    void startup_mark_first_video_send(session_t *session, int64_t frame_index, bool is_idr, std::size_t shard_count) {
+      if (session && !session->startup_first_video_send_logged.exchange(true))
+        log_startup_timing(session, "first_video_send_attempt", frame_index, is_idr, shard_count);
+    }
+
     /**
      * @brief Platform handle returned from stream setup.
      */
@@ -2324,6 +2377,7 @@ namespace stream {
      */
     std::shared_ptr<session_t> alloc(config_t &config, rtsp_stream::launch_session_t &launch_session) {
       auto session = std::make_shared<session_t>();
+      startup_mark_session_alloc(session.get());
 
       auto mail = std::make_shared<safe::mail_raw_t>();
 
