@@ -2666,6 +2666,7 @@ namespace video {
     if (!session) {
       return std::nullopt;
     }
+    stream::session::startup_mark_encoder_ready(ctx.channel_data);
 
     // Load the initial image to prepare for encoding
     if (session->convert(img)) {
@@ -2784,6 +2785,10 @@ namespace video {
           if (ctx->idr_events->peek()) {
             pos->session->request_idr_frame();
             ctx->idr_events->pop();
+          }
+
+          if (frame_captured) {
+            stream::session::startup_mark_capture_frame(ctx->channel_data);
           }
 
           if (frame_captured && pos->session->convert(*captured_image)) {
