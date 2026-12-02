@@ -5,6 +5,8 @@
 #pragma once
 
 // standard includes
+#include <cstddef>
+#include <cstdint>
 #include <utility>
 
 // lib includes
@@ -94,5 +96,12 @@ namespace stream {
      * @return PEM certificate associated with the session's client.
      */
     const std::string &client_cert(session_t &session);
+
+    /** Startup timing milestones for first video capture, encode, IDR and send. */
+    void startup_mark_session_alloc(session_t *session);
+    void startup_mark_capture_frame(session_t *session);
+    void startup_mark_encoder_ready(session_t *session);
+    void startup_mark_idr_encoded(session_t *session, int64_t frame_index);
+    void startup_mark_first_video_send(session_t *session, int64_t frame_index, bool is_idr, std::size_t shard_count);
   }  // namespace session
 }  // namespace stream
