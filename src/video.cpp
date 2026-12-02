@@ -657,6 +657,7 @@ namespace video {
   struct capture_ctx_t {
     img_event_t images;  ///< Queue of captured images waiting for encode.
     config_t config;  ///< Stream or encoder configuration captured for the worker.
+    stream::session_t *channel_data;  ///< Stream session associated with this capture queue.
   };
 
   /**
@@ -1712,6 +1713,7 @@ namespace video {
           }
 
           if (frame_captured) {
+            stream::session::startup_mark_capture_frame(capture_ctx->channel_data);
             capture_ctx->images->raise(img);
           }
 
@@ -1856,6 +1858,7 @@ namespace video {
 
       if (av_packet->flags & AV_PKT_FLAG_KEY) {
         BOOST_LOG(debug) << "Frame "sv << frame_nr << ": IDR Keyframe (AV_FRAME_FLAG_KEY)"sv;
+        stream::session::startup_mark_idr_encoded(channel_data, frame_nr);
       }
 
       if ((frame->flags & AV_FRAME_FLAG_KEY) && !(av_packet->flags & AV_PKT_FLAG_KEY)) {
@@ -1924,6 +1927,9 @@ namespace video {
     packet->channel_data = channel_data;
     packet->after_ref_frame_invalidation = encoded_frame.after_ref_frame_invalidation;
     packet->frame_timestamp = frame_timestamp;
+    if (encoded_frame.idr) {
+      stream::session::startup_mark_idr_encoded(channel_data, encoded_frame.frame_index);
+    }
     packets->raise(std::move(packet));
 
     return 0;
@@ -2414,6 +2420,7 @@ namespace video {
     if (!session) {
       return;
     }
+    stream::session::startup_mark_encoder_ready(channel_data);
 
     // As a workaround for NVENC hangs and to generally speed up encoder reinit,
     // we will complete the encoder teardown in a separate thread if supported.
@@ -2888,7 +2895,7 @@ namespace video {
       return;
     }
 
-    ref->capture_ctx_queue->raise(capture_ctx_t {images, config});
+    ref->capture_ctx_queue->raise(capture_ctx_t {images, config, channel_data});
 
     if (!ref->capture_ctx_queue->running()) {
       return;
