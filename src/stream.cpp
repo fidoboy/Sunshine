@@ -1811,10 +1811,10 @@ namespace stream {
               batch_info.block_count = current_batch_size;
 
               frame_send_batch_latency_logger.first_point_now();
-              // Record the first outbound video-send attempt for this session.
-              ::stream::session::startup_mark_first_video_send(session, packet->frame_index(), packet->is_idr(), shards.size());
-              // Use a batched send if it's supported on this platform
-              if (!platf::send_batch(batch_info)) {
+              // Record the first successful outbound video send for this session.
+              if (platf::send_batch(batch_info)) {
+                ::stream::session::startup_mark_first_video_send(session, packet->frame_index(), packet->is_idr(), shards.size());
+              } else {
                 // Batched send is not available, so send each packet individually
                 BOOST_LOG(verbose) << "Falling back to unbatched send"sv;
                 for (auto y = 0; y < current_batch_size; y++) {
@@ -1829,7 +1829,9 @@ namespace stream {
                     session->localAddress,
                   };
 
-                  platf::send(send_info);
+                  if (platf::send(send_info)) {
+                    ::stream::session::startup_mark_first_video_send(session, packet->frame_index(), packet->is_idr(), shards.size());
+                  }
                 }
               }
               frame_send_batch_latency_logger.second_point_now_and_log();
@@ -2262,7 +2264,7 @@ namespace stream {
 
     void startup_mark_first_video_send(session_t *session, int64_t frame_index, bool is_idr, std::size_t shard_count) {
       if (session && !session->startup_first_video_send_logged.exchange(true)) {
-        log_startup_timing(session, "first_video_send_attempt", frame_index, is_idr, shard_count);
+        log_startup_timing(session, "first_video_send", frame_index, is_idr, shard_count);
       }
     }
 
