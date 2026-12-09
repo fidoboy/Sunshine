@@ -2031,14 +2031,27 @@ namespace stream {
     termination_plaintext.ec = util::endian::big<uint32_t>(termination_reason);
     std::array<std::uint8_t, sizeof(control_encrypted_t) + crypto::cipher::round_to_pkcs7_padded(sizeof(termination_plaintext)) + crypto::cipher::tag_size>
       termination_encrypted_payload;
+    bool termination_send_pending_iteration = false;
     auto send_termination = [&](session_t *session) {
       if (!session->control.peer) {
+        BOOST_LOG(info) << "Termination diagnostic: no ENet control peer; packet not sent"sv;
         return;
       }
       auto payload = encode_control(session, util::view(termination_plaintext), termination_encrypted_payload);
-      if (payload.empty() || server->send(payload, session->control.peer)) {
+      const auto peer_state_before = session->control.peer->state;
+      const auto payload_size = payload.size();
+      const auto send_result = payload.empty() ? -1 : server->send(payload, session->control.peer);
+      BOOST_LOG(info) << "Termination diagnostic: type=" << packetTypes[IDX_TERMINATION]
+                      << " reason=" << termination_reason
+                      << " plaintext_size=" << sizeof(termination_plaintext)
+                      << " encrypted_payload_size=" << payload_size
+                      << " peer_state_before=" << static_cast<int>(peer_state_before)
+                      << " send_result=" << send_result;
+      if (send_result != 0) {
         TUPLE_2D(port, addr, platf::from_sockaddr_ex((sockaddr *) &session->control.peer->address.address));
         BOOST_LOG(warning) << "Couldn't send termination code to ["sv << addr << ':' << port << ']';
+      } else {
+        termination_send_pending_iteration = true;
       }
     };
 
@@ -2105,16 +2118,25 @@ namespace stream {
               // The control owner alone touches the peer and encryption state.
               // ENet's disconnect_now clears queued packets, so flush the
               // graceful reason before detaching the peer.
-              if (session->stop_reason.load(std::memory_order_relaxed) == stop_reason_e::graceful) {
+              const auto stop_reason = session->stop_reason.load(std::memory_order_relaxed);
+              BOOST_LOG(info) << "Termination diagnostic: detaching STOPPING peer; stop_reason="
+                              << static_cast<int>(stop_reason)
+                              << " peer_state=" << static_cast<int>(session->control.peer->state);
+              if (stop_reason == stop_reason_e::graceful) {
                 send_termination(session);
+                BOOST_LOG(info) << "Termination diagnostic: explicit ENet flush begin"sv;
                 server->flush();
+                BOOST_LOG(info) << "Termination diagnostic: explicit ENet flush completed"sv;
               }
               {
                 auto ptslg = server->_peer_to_session.lock();
                 server->_peer_to_session->erase(session->control.peer);
               }
 
+              BOOST_LOG(info) << "Termination diagnostic: enet_peer_disconnect_now begin; peer_state="
+                              << static_cast<int>(session->control.peer->state);
               enet_peer_disconnect_now(session->control.peer, 0);
+              BOOST_LOG(info) << "Termination diagnostic: enet_peer_disconnect_now completed"sv;
               session->control.peer = nullptr;
             }
 
@@ -2150,7 +2172,13 @@ namespace stream {
             if (game_session_requires_shutdown) {
               BOOST_LOG(info) << "Stopping game control session because the app terminated."sv;
               send_termination(session);
+              BOOST_LOG(info) << "Termination diagnostic: requesting abrupt session stop; state="
+                              << static_cast<int>(session->state.load(std::memory_order_acquire))
+                              << " stop_reason_before=" << static_cast<int>(session->stop_reason.load(std::memory_order_relaxed));
               session::stop(*session);
+              BOOST_LOG(info) << "Termination diagnostic: abrupt session stop requested; state="
+                              << static_cast<int>(session->state.load(std::memory_order_acquire))
+                              << " stop_reason_after=" << static_cast<int>(session->stop_reason.load(std::memory_order_relaxed));
               has_game_session_pending_or_draining = true;
               ++pos;
               continue;
@@ -2206,6 +2234,10 @@ namespace stream {
       // Haptic samples and gamepad feedback must keep flowing even when the player
       // is not moving.
       server->iterate(haptics_client ? 5ms : 150ms);
+      if (termination_send_pending_iteration) {
+        BOOST_LOG(info) << "Termination diagnostic: ENet server iteration completed after termination enqueue"sv;
+        termination_send_pending_iteration = false;
+      }
     }
 
     // Let all remaining connections know the server is shutting down
